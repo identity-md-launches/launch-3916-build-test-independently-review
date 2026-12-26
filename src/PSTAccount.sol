@@ -12,6 +12,7 @@ contract PSTAccount is IERC1271, IERC721Receiver {
     error NoControl();
     error UnsupportedOperation();
     error InvalidTarget();
+    error InsufficientGas();
 
     event Executed(uint256 indexed sequence, address indexed controller, address indexed to, uint256 value);
 
@@ -71,19 +72,27 @@ contract PSTAccount is IERC1271, IERC721Receiver {
         (address holder, uint256 revision) = _control();
         if (holder == address(0)) return INVALID;
         bytes32 digest = _digest(hash, revision);
-        if (holder.code.length == 0) {
+        // The holder's own key is tried first. An EOA with an EIP-7702 delegation has code and still
+        // signs with its key. A contract has no key, so this branch can never accept for one.
+        if (signature.length == 65) {
             (address signer, ECDSA.RecoverError err,) = ECDSA.tryRecover(digest, signature);
             if (err == ECDSA.RecoverError.NoError && signer == holder) return IERC1271.isValidSignature.selector;
-        } else {
+        }
+        if (holder.code.length != 0) {
             // Copy at most a single ABI word from an untrusted wallet, including on revert.
             bytes memory data = abi.encodeCall(IERC1271.isValidSignature, (digest, signature));
             bool ok;
+            bool starved;
             bytes32 result;
             assembly ("memory-safe") {
+                let sent := gas()
                 ok := staticcall(gas(), holder, add(data, 32), mload(data), 0, 32)
+                // A failed call that left under 1/63 of the gas ran out of it and decided nothing.
+                starved := and(iszero(ok), lt(gas(), div(sent, 63)))
                 ok := and(ok, iszero(lt(returndatasize(), 32)))
                 result := mload(0)
             }
+            if (starved) revert InsufficientGas();
             if (ok && result == bytes32(IERC1271.isValidSignature.selector)) return IERC1271.isValidSignature.selector;
         }
         return INVALID;

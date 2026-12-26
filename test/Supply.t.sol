@@ -17,7 +17,8 @@ contract ManyMints {
 contract FullCountTest is Fixture {
     ManyMints internal buyer;
 
-    // Two phases keep each test call under Foundry's default gas limit.
+    // Two phases, with the bulk purchases left out of the gas count: each mint also writes the tile's
+    // eight account addresses, so 5,000 of them no longer fit in one call's default limit.
     function setUp() public override {
         super.setUp();
         buyer = new ManyMints();
@@ -25,9 +26,11 @@ contract FullCountTest is Fixture {
     }
 
     function buyHalf() private {
+        vm.pauseGasMetering();
         for (uint256 i; i < 50; ++i) {
             buyer.buy{value: 0.5 ether}(registry);
         }
+        vm.resumeGasMetering();
     }
 
     function testAllMints() public {

@@ -239,6 +239,11 @@
   },
   {
     "type": "error",
+    "name": "InsufficientGas",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "InvalidTarget",
     "inputs": []
   },

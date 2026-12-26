@@ -100,6 +100,9 @@ contract PSTRegistry is ERC721, IPSTControl {
     uint256 public totalMinted;
     uint256 public totalSupply;
     mapping(address => uint256) public pendingWithdrawals;
+    /// @notice The minted tile whose supported account (salt 0 through 7) lives at this address, deployed
+    /// or not. Zero for every other address. Written once at mint and kept after exit.
+    mapping(address => uint256) public tileOfAccount;
     mapping(uint256 => bool) public controlUnavailable;
     mapping(uint256 => Tile) private _tiles;
     mapping(uint256 => Binding[]) private _bindings;
@@ -134,6 +137,10 @@ contract PSTRegistry is ERC721, IPSTControl {
         bytes32 geometry = TileCard.geometryHash(tileFamily, tokenId);
         _tiles[tokenId] = Tile(tokenId, tokenId, tileFamily, geometry);
         emit TileLaid(tokenId, tileFamily, tokenId, geometry);
+        // CREATE2 cannot be inverted at transfer time, so each tile's account addresses are listed here.
+        for (uint256 i; i < ACCOUNT_SLOTS; ++i) {
+            tileOfAccount[TokenBound.predict(accountImplementation, bytes32(i), tokenId)] = tokenId;
+        }
         _safeMint(msg.sender, tokenId);
     }
 
@@ -272,13 +279,11 @@ contract PSTRegistry is ERC721, IPSTControl {
             ) {
                 revert OwnershipCycle();
             }
-            // A transfer to an empty address could precede CREATE2. Cover every
-            // supported account, including ones not yet deployed or selected.
-            if (to.code.length == 0) {
-                for (uint256 i; i < ACCOUNT_SLOTS; ++i) {
-                    if (to == TokenBound.predict(accountImplementation, bytes32(i), tokenId)) revert OwnershipCycle();
-                }
-            }
+            // A transfer to an empty address could precede CREATE2. The eight supported accounts of
+            // every minted tile, this one included, are refused whether deployed or not, so no chain of
+            // tiles can close through them. An account of a tile not yet minted, or one made with
+            // another salt or implementation, is not recognisable until it has code.
+            if (tileOfAccount[to] != 0) revert OwnershipCycle();
         }
 
         from = super._update(to, tokenId, auth);
