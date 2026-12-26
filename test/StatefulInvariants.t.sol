@@ -18,6 +18,8 @@ contract LifecycleHandler is Test {
     uint256 public exited;
     uint256 public withdrawn;
     uint256 public refused;
+    uint256 public signaturesAccepted;
+    uint256 public signaturesRefused;
 
     mapping(uint256 => address) public holder;
     mapping(uint256 => address) public active;
@@ -302,12 +304,15 @@ contract LifecycleHandler is Test {
         ++refused;
     }
 
-    /// @dev Moving a tile into one of its own accounts, deployed or not, selected or not, is refused.
-    function cycle(uint256 seed, uint8 slot, bool safe) external {
+    /// @dev Moving a tile into an account of any minted tile is refused: its own or another's,
+    ///      deployed or not, selected or not, and also when the other tile has exited.
+    function cycle(uint256 seed, uint256 other, uint8 slot, bool safe) external {
         uint256 id = _live(seed);
         if (id == 0) return;
-        address target =
-            slot % 9 == 8 && active[id] != address(0) ? active[id] : registry.account(id, bytes32(uint256(slot % 8)));
+        other = other % 2 == 0 ? id : bound(other, 1, minted);
+        address target = slot % 9 == 8 && active[other] != address(0)
+            ? active[other]
+            : registry.account(other, bytes32(uint256(slot % 8)));
         address from = holder[id];
         vm.prank(from);
         vm.expectRevert(PSTRegistry.OwnershipCycle.selector);
@@ -327,8 +332,8 @@ contract LifecycleHandler is Test {
         ++refused;
     }
 
-    /// @dev Signatures follow the current holder only.
-    function signature(uint256 seed, bytes32 message, uint256 signerSeed) external view {
+    /// @dev Signatures follow the current holder only. Not `view`: the invariant runner skips view functions.
+    function signature(uint256 seed, bytes32 message, uint256 signerSeed) external {
         uint256 id = _live(seed);
         if (id == 0 || active[id] == address(0)) return;
         PSTAccount account = PSTAccount(payable(active[id]));
@@ -337,6 +342,8 @@ contract LifecycleHandler is Test {
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(_keyOf(signer), digest);
         bytes4 answer = account.isValidSignature(message, abi.encodePacked(r, s, v));
         assertEq(answer, signer == holder[id] ? bytes4(0x1626ba7e) : bytes4(0xffffffff));
+        if (signer == holder[id]) ++signaturesAccepted;
+        else ++signaturesRefused;
     }
 
     function _remember(address account) private {
@@ -412,8 +419,11 @@ contract StatefulInvariantsTest is Fixture {
             address owner = handler.holder(id);
             if (owner == address(0)) continue;
             for (uint256 slot; slot < 8; ++slot) {
-                assertTrue(owner != registry.account(id, bytes32(slot)), "tile held by its own account");
+                address account = registry.account(id, bytes32(slot));
+                assertTrue(owner != account, "tile held by its own account");
+                assertEq(registry.tileOfAccount(account), id, "account list lost an entry");
             }
+            assertEq(registry.tileOfAccount(owner), 0, "tile held by another tile's account");
             address active = handler.active(id);
             if (active != address(0)) {
                 assertEq(PSTAccount(payable(active)).owner(), owner);
